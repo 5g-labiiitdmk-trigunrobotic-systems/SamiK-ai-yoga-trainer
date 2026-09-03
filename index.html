@@ -6425,10 +6425,14 @@
         // and pixel-scanning for exact text/artwork bounding boxes.
         const CERT_LAYOUT = {
             name: { cx: 700, y: 522 },
+            // eraseTop/eraseBottom were pixel-scanned per badge (not just
+            // cy±fixed-margin) because the gap to the decorative wave below
+            // the Advanced badge is only ~2px — a shared margin would either
+            // clip the badge or bleed into the artwork.
             badges: {
-                Basic: { cx: 147, cy: 478, r: 52 },
-                Medium: { cx: 147, cy: 633, r: 52 },
-                Advanced: { cx: 147, cy: 788, r: 52 }
+                Basic: { cx: 147, cy: 478, r: 52, eraseTop: 418, eraseBottom: 566 },
+                Medium: { cx: 147, cy: 633, r: 52, eraseTop: 573, eraseBottom: 721 },
+                Advanced: { cx: 147, cy: 788, r: 52, eraseTop: 719, eraseBottom: 866 }
             },
             // "Basic / Medium / Advanced" inline in the template's paragraph
             levelWords: {
@@ -6463,10 +6467,7 @@
                 ctx.font = '700 34px Georgia, serif';
                 ctx.fillText(d.fullName, CERT_LAYOUT.name.cx, CERT_LAYOUT.name.y);
 
-                // ── Fade the two badges not earned, ring-highlight the one that was ──
-                // (A hard erase here leaves a visible rectangle over the
-                // watercolor artwork behind the badges, so fading in place
-                // reads far cleaner than a cutout.)
+                // ── Remove the two badges not earned, ring-highlight the one that was ──
                 ['Basic', 'Medium', 'Advanced'].forEach(lvl => {
                     const b = CERT_LAYOUT.badges[lvl];
                     if (lvl === d.level) {
@@ -6480,11 +6481,13 @@
                         ctx.stroke();
                         ctx.restore();
                     } else {
+                        // Rounded corners so the patch hugs the badge/pill
+                        // silhouette instead of a hard-cornered rectangle —
+                        // the Advanced badge in particular sits close enough
+                        // to the bottom wave that square corners clip it.
                         ctx.save();
-                        ctx.globalAlpha = 0.62;
-                        ctx.fillStyle = '#ffffff';
-                        ctx.beginPath();
-                        ctx.arc(b.cx, b.cy, b.r + 4, 0, Math.PI * 2);
+                        ctx.fillStyle = CERT_PAPER;
+                        roundRect(ctx, 82, b.eraseTop, 133, b.eraseBottom - b.eraseTop, 26);
                         ctx.fill();
                         ctx.restore();
                     }
