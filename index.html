@@ -13,6 +13,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3/drawing_utils.js"
         crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.4/pose.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <style>
         /* CSS with enhanced animations and effects */
@@ -2370,6 +2371,51 @@
             </div>
         </div>
     </div>
+
+    <!-- Certificate Modal -->
+    <div class="modal" id="certificateModal">
+        <div class="modal-content" style="max-width:640px;">
+            <div class="modal-header">
+                <h2><i class="fas fa-certificate"></i> Certificate of Completion</h2>
+                <button class="modal-close" onclick="closeCertificate()">&times;</button>
+            </div>
+
+            <div style="padding: 0 20px 20px;">
+                <!-- Not yet eligible -->
+                <div id="cert-locked" style="display:none; text-align:center; padding:20px 10px;">
+                    <i class="fas fa-lock" style="font-size:2.2rem; color:#999; margin-bottom:12px; display:block;"></i>
+                    <div style="font-weight:600; color:#333; margin-bottom:8px;">
+                        Keep practicing to unlock your certificate!
+                    </div>
+                    <div style="font-size:0.85rem; color:#666; margin-bottom:14px;">
+                        Complete <strong>40 full (unskipped) sessions</strong> to earn your SamiK
+                        Certificate of Completion.
+                    </div>
+                    <div style="background:#eef1f6; border-radius:20px; height:14px; overflow:hidden; margin-bottom:6px;">
+                        <div id="cert-progress-bar" style="height:100%; width:0%; border-radius:20px;
+                             background:linear-gradient(90deg,#4a6fa5,#4fc3f7); transition:width 0.5s ease;"></div>
+                    </div>
+                    <div style="font-size:0.85rem; color:#2d6bc4; font-weight:600;" id="cert-progress-label">
+                        0 / 40 sessions completed
+                    </div>
+                </div>
+
+                <!-- Eligible: preview + download -->
+                <div id="cert-ready" style="display:none; text-align:center;">
+                    <canvas id="certificateCanvas" width="1400" height="990"
+                        style="width:100%; height:auto; border-radius:10px; box-shadow:0 4px 16px rgba(0,0,0,0.15); margin-bottom:16px;"></canvas>
+                    <button class="edit-btn" onclick="downloadCertificate()">
+                        <i class="fas fa-download"></i> Download Certificate (PNG)
+                    </button>
+                    <div style="font-size:0.75rem; color:#888; margin-top:10px;" id="cert-id-label"></div>
+                </div>
+
+                <!-- Hidden helper for QR generation -->
+                <div id="cert-qr-holder" style="display:none;"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Completion Overlay -->
     <div class="completion-overlay" id="completion-overlay">
         <div class="completion-content">
@@ -2411,6 +2457,9 @@
                         </button>
                         <button class="user-menu-item" onclick="showPerformance()">
                             <i class="fas fa-chart-line"></i> Performance
+                        </button>
+                        <button class="user-menu-item" onclick="openCertificate()">
+                            <i class="fas fa-certificate"></i> Certificate
                         </button>
                         <button class="user-menu-item" onclick="showCalendar()">
                             <i class="fas fa-calendar-alt"></i> Yoga Calendar
@@ -6244,6 +6293,276 @@
             document.getElementById('performanceModal').classList.remove('show');
         }
 
+        // ═══════════════════ CERTIFICATE OF COMPLETION ═══════════════════
+        const CERT_REQUIRED_SESSIONS = 40;
+
+        function certQualifyingSessions(email) {
+            const allHistory = JSON.parse(localStorage.getItem('yogaPerformance') || '{}');
+            const sessions = allHistory[email] || [];
+            // Only sessions where nothing was skipped count toward the certificate
+            return sessions.filter(s => s.totalPoses > 0 && s.posesCompleted === s.totalPoses);
+        }
+
+        function certDurationToMinutes(duration) {
+            if (!duration) return 0;
+            const m = /(\d+)m\s*(\d+)s/.exec(duration);
+            if (!m) return 0;
+            return parseInt(m[1], 10) + parseInt(m[2], 10) / 60;
+        }
+
+        function certSimpleHash(str) {
+            let h = 0;
+            for (let i = 0; i < str.length; i++) {
+                h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+            }
+            return Math.abs(h).toString(36).toUpperCase();
+        }
+
+        function certMostFrequentActivity(sessions) {
+            const counts = {};
+            sessions.forEach(s => {
+                const key = s.workout || 'Yoga';
+                counts[key] = (counts[key] || 0) + 1;
+            });
+            let best = 'Yoga', bestCount = 0;
+            Object.keys(counts).forEach(k => {
+                if (counts[k] > bestCount) { best = k; bestCount = counts[k]; }
+            });
+            return best;
+        }
+
+        async function openCertificate() {
+            if (userMenu) userMenu.classList.remove('show');
+
+            const currentUser = JSON.parse(localStorage.getItem('currentUser'));
+            if (!currentUser || !currentUser.email) return;
+
+            const qualifying = certQualifyingSessions(currentUser.email);
+            const count = qualifying.length;
+
+            const lockedEl = document.getElementById('cert-locked');
+            const readyEl = document.getElementById('cert-ready');
+            const modal = document.getElementById('certificateModal');
+
+            if (count < CERT_REQUIRED_SESSIONS) {
+                lockedEl.style.display = 'block';
+                readyEl.style.display = 'none';
+                const pct = Math.min(100, Math.round((count / CERT_REQUIRED_SESSIONS) * 100));
+                document.getElementById('cert-progress-bar').style.width = pct + '%';
+                document.getElementById('cert-progress-label').textContent =
+                    `${count} / ${CERT_REQUIRED_SESSIONS} sessions completed`;
+                modal.classList.add('show');
+                return;
+            }
+
+            lockedEl.style.display = 'none';
+            readyEl.style.display = 'block';
+            modal.classList.add('show');
+
+            // Reuse a previously issued certificate for this user so the
+            // ID/date stay stable across repeat visits.
+            const allCerts = JSON.parse(localStorage.getItem('yogaCertificates') || '{}');
+            let cert = allCerts[currentUser.email];
+
+            const avgAcc = Math.round(
+                qualifying.reduce((s, r) => s + r.accuracy, 0) / qualifying.length
+            );
+            const level = avgAcc >= 85 ? 'Advanced' : avgAcc >= 70 ? 'Medium' : 'Basic';
+            const totalHours = (qualifying.reduce((s, r) => s + certDurationToMinutes(r.duration), 0) / 60);
+            const activity = certMostFrequentActivity(qualifying);
+
+            if (!cert) {
+                const issuedDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                cert = {
+                    id: 'SMK-' + certSimpleHash(currentUser.email + issuedDate + count),
+                    issuedDate
+                };
+                allCerts[currentUser.email] = cert;
+                localStorage.setItem('yogaCertificates', JSON.stringify(allCerts));
+            }
+
+            // Gender (for He/She wording) comes from the registration record in Supabase
+            let gender = 'other';
+            try {
+                const { data } = await certSb.from('users').select('gender').eq('email', currentUser.email).maybeSingle();
+                if (data && data.gender) gender = data.gender;
+            } catch (e) { /* fall back to neutral wording below */ }
+
+            renderCertificate({
+                fullName: currentUser.fullName || 'Member',
+                gender,
+                level,
+                activity,
+                totalHours: totalHours.toFixed(1),
+                totalDays: count,
+                issuedDate: cert.issuedDate,
+                certId: cert.id
+            });
+        }
+
+        function closeCertificate() {
+            document.getElementById('certificateModal').classList.remove('show');
+        }
+
+        function renderCertificate(d) {
+            const canvas = document.getElementById('certificateCanvas');
+            const ctx = canvas.getContext('2d');
+            const W = canvas.width, H = canvas.height;
+
+            // Background
+            ctx.fillStyle = '#fdfcf7';
+            ctx.fillRect(0, 0, W, H);
+            const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+            bgGrad.addColorStop(0, '#0f3460');
+            bgGrad.addColorStop(0.15, '#fdfcf7');
+            bgGrad.addColorStop(0.85, '#fdfcf7');
+            bgGrad.addColorStop(1, '#4a1a5c');
+            ctx.globalAlpha = 0.06;
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, W, H);
+            ctx.globalAlpha = 1;
+
+            // Gold border
+            ctx.strokeStyle = '#c9a227';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(24, 24, W - 48, H - 48);
+            ctx.lineWidth = 2;
+            ctx.strokeRect(36, 36, W - 72, H - 72);
+
+            // Brand
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#0d1b2a';
+            ctx.font = '700 20px Poppins, sans-serif';
+            ctx.fillText('A Product of Trigun Robotics Systems Private Limited', W / 2, 90);
+
+            ctx.font = '800 64px Georgia, serif';
+            ctx.fillStyle = '#b8860b';
+            ctx.fillText('SamiK', W / 2, 175);
+
+            ctx.font = '700 52px Georgia, serif';
+            ctx.fillStyle = '#0d1b2a';
+            ctx.fillText('CERTIFICATE', W / 2, 240);
+            ctx.font = '600 26px Georgia, serif';
+            ctx.fillStyle = '#166088';
+            ctx.fillText('O F   C O M P L E T I O N', W / 2, 278);
+
+            ctx.font = '500 22px Poppins, sans-serif';
+            ctx.fillStyle = '#333';
+            ctx.fillText('This is to certify that', W / 2, 335);
+
+            // Name line
+            ctx.font = '700 40px Georgia, serif';
+            ctx.fillStyle = '#0d1b2a';
+            ctx.fillText(d.fullName, W / 2, 400);
+            ctx.strokeStyle = '#c9a227';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(W / 2 - 320, 420);
+            ctx.lineTo(W / 2 + 320, 420);
+            ctx.stroke();
+
+            const pronoun = d.gender === 'female' ? 'She' : d.gender === 'male' ? 'He' : 'They';
+
+            ctx.font = '400 22px Poppins, sans-serif';
+            ctx.fillStyle = '#333';
+            wrapCenteredText(ctx,
+                `has successfully completed ${d.activity} practice at the ${d.level} level ` +
+                `building the SamiK online AI-based Trainer with ${d.totalHours} hours over ${d.totalDays} sessions.`,
+                W / 2, 460, 980, 30);
+
+            ctx.font = '400 20px Poppins, sans-serif';
+            wrapCenteredText(ctx,
+                `${pronoun} has been certified that ${pronoun.toLowerCase()} has actively participated and ` +
+                `completed the course with dedication and discipline.`,
+                W / 2, 545, 980, 28);
+
+            // Level badge
+            const levelColors = { Basic: '#2e7d32', Medium: '#1565c0', Advanced: '#6a1b9a' };
+            ctx.font = '700 24px Poppins, sans-serif';
+            ctx.fillStyle = levelColors[d.level] || '#333';
+            ctx.fillText(`★ ${d.level.toUpperCase()} LEVEL ★`, W / 2, 610);
+
+            // Stat boxes
+            drawStatBox(ctx, 120, 500, 150, 130, d.totalHours + '+', 'HOURS');
+            drawStatBox(ctx, 120, 660, 150, 130, String(d.totalDays), 'SESSIONS');
+
+            // Date of issue
+            ctx.textAlign = 'left';
+            ctx.font = '500 18px Poppins, sans-serif';
+            ctx.fillStyle = '#333';
+            ctx.fillText('Date of Issue:', W - 420, H - 110);
+            ctx.font = '700 18px Poppins, sans-serif';
+            ctx.fillText(d.issuedDate, W - 420, H - 82);
+            ctx.strokeStyle = '#999';
+            ctx.beginPath();
+            ctx.moveTo(W - 420, H - 95);
+            ctx.lineTo(W - 240, H - 95);
+            ctx.stroke();
+
+            ctx.font = '400 13px monospace';
+            ctx.fillStyle = '#888';
+            ctx.fillText('Certificate ID: ' + d.certId, W - 420, H - 55);
+
+            document.getElementById('cert-id-label').textContent = 'Certificate ID: ' + d.certId;
+
+            // QR code for authenticity — encodes the certificate ID + holder + level + issue date
+            const qrPayload = `SAMIK-CERT|${d.certId}|${d.fullName}|${d.level}|${d.issuedDate}`;
+            const qrHolder = document.getElementById('cert-qr-holder');
+            qrHolder.innerHTML = '';
+            new QRCode(qrHolder, { text: qrPayload, width: 160, height: 160, correctLevel: QRCode.CorrectLevel.M });
+
+            setTimeout(() => {
+                const qrImg = qrHolder.querySelector('img') || qrHolder.querySelector('canvas');
+                if (qrImg) {
+                    const draw = () => ctx.drawImage(qrImg, W - 260, H - 260, 160, 160);
+                    if (qrImg.tagName === 'CANVAS') draw();
+                    else if (qrImg.complete) draw();
+                    else qrImg.onload = draw;
+                }
+            }, 50);
+        }
+
+        function wrapCenteredText(ctx, text, cx, y, maxWidth, lineHeight) {
+            const words = text.split(' ');
+            let line = '', lines = [];
+            words.forEach(word => {
+                const test = line ? line + ' ' + word : word;
+                if (ctx.measureText(test).width > maxWidth && line) {
+                    lines.push(line);
+                    line = word;
+                } else {
+                    line = test;
+                }
+            });
+            if (line) lines.push(line);
+            const startY = y - ((lines.length - 1) * lineHeight) / 2;
+            lines.forEach((l, i) => ctx.fillText(l, cx, startY + i * lineHeight));
+        }
+
+        function drawStatBox(ctx, x, y, w, h, value, label) {
+            ctx.strokeStyle = '#166088';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x, y, w, h);
+            ctx.textAlign = 'center';
+            ctx.font = '700 32px Poppins, sans-serif';
+            ctx.fillStyle = '#166088';
+            ctx.fillText(value, x + w / 2, y + h / 2 - 2);
+            ctx.font = '600 14px Poppins, sans-serif';
+            ctx.fillStyle = '#666';
+            ctx.fillText(label, x + w / 2, y + h / 2 + 26);
+        }
+
+        function downloadCertificate() {
+            const canvas = document.getElementById('certificateCanvas');
+            const currentUser = JSON.parse(localStorage.getItem('currentUser'));
+            const name = (currentUser && currentUser.fullName ? currentUser.fullName : 'certificate').replace(/\s+/g, '_');
+            const link = document.createElement('a');
+            link.download = `SamiK_Certificate_${name}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        }
+        // ═══════════════════════════════════════════════════════════════════
+
         function closeCalendar() {
             document.getElementById('calendarModal').classList.remove('show');
         }
@@ -6500,6 +6819,13 @@ document.addEventListener("DOMContentLoaded", function () {
     };
 
 });
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const certSupabaseUrl = 'https://bnmzvsahodcorqmluwwc.supabase.co';
+const certSupabaseKey = 'sb_publishable_VVGySxMsRyweQ0uvNRkllg_5EKE4Q7v';
+const certSb = window.supabase.createClient(certSupabaseUrl, certSupabaseKey);
 </script>
 
 </body>
