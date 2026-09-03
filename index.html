@@ -6486,22 +6486,22 @@
             drawStatBox(ctx, 120, 500, 150, 130, d.totalHours + '+', 'HOURS');
             drawStatBox(ctx, 120, 660, 150, 130, String(d.totalDays), 'SESSIONS');
 
-            // Date of issue
+            // Date of issue (kept clear of the QR code in the bottom-right corner)
             ctx.textAlign = 'left';
             ctx.font = '500 18px Poppins, sans-serif';
             ctx.fillStyle = '#333';
-            ctx.fillText('Date of Issue:', W - 420, H - 110);
+            ctx.fillText('Date of Issue:', 120, H - 145);
             ctx.font = '700 18px Poppins, sans-serif';
-            ctx.fillText(d.issuedDate, W - 420, H - 82);
+            ctx.fillText(d.issuedDate, 120, H - 117);
             ctx.strokeStyle = '#999';
             ctx.beginPath();
-            ctx.moveTo(W - 420, H - 95);
-            ctx.lineTo(W - 240, H - 95);
+            ctx.moveTo(120, H - 130);
+            ctx.lineTo(300, H - 130);
             ctx.stroke();
 
             ctx.font = '400 13px monospace';
             ctx.fillStyle = '#888';
-            ctx.fillText('Certificate ID: ' + d.certId, W - 420, H - 55);
+            ctx.fillText('Certificate ID: ' + d.certId, 120, H - 90);
 
             document.getElementById('cert-id-label').textContent = 'Certificate ID: ' + d.certId;
 
