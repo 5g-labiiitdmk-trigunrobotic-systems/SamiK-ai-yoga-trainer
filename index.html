@@ -6416,6 +6416,10 @@
             });
         }
 
+        // Sampled from the template's plain paper background so patches blend
+        // in instead of reading as a pure-white cutout.
+        const CERT_PAPER = '#fbfbf8';
+
         // Pixel positions below were measured directly against
         // images/certificate_template.jpeg (1402×1122) with a grid overlay
         // and pixel-scanning for exact text/artwork bounding boxes.
@@ -6431,7 +6435,7 @@
                 Basic: { x0: 380, x1: 448, color: '#2e7d32' },
                 Medium: { x0: 468, x1: 570, color: '#1565c0' },
                 Advanced: { x0: 588, x1: 708, color: '#6a1b9a' },
-                y0: 594, y1: 642
+                y0: 612, y1: 644, baseline: 636
             },
             // "He/She has been certified that he/she has actively participated and"
             pronounLine: { x0: 335, x1: 1052, y0: 700, y1: 749, baseline: 738 },
@@ -6441,7 +6445,7 @@
             // Verified clear of the footer box border, the stat boxes and the
             // decorative bottom wave (the wave starts around y=924 near the
             // lotus flourish, so the QR sits in the gap to its right instead).
-            qr: { x: 1055, y: 830, size: 80 }
+            qr: { x: 1080, y: 830, size: 80 }
         };
 
         function renderCertificate(d) {
@@ -6459,7 +6463,10 @@
                 ctx.font = '700 34px Georgia, serif';
                 ctx.fillText(d.fullName, CERT_LAYOUT.name.cx, CERT_LAYOUT.name.y);
 
-                // ── Dim the two levels not earned, ring-highlight the earned one ──
+                // ── Fade the two badges not earned, ring-highlight the one that was ──
+                // (A hard erase here leaves a visible rectangle over the
+                // watercolor artwork behind the badges, so fading in place
+                // reads far cleaner than a cutout.)
                 ['Basic', 'Medium', 'Advanced'].forEach(lvl => {
                     const b = CERT_LAYOUT.badges[lvl];
                     if (lvl === d.level) {
@@ -6483,22 +6490,16 @@
                     }
                 });
 
-                // ── Explicitly call out the earned level word in the paragraph too ──
-                const lw = CERT_LAYOUT.levelWords[d.level];
+                // ── Replace "Basic / Medium / Advanced" with only the earned word ──
+                const lw = CERT_LAYOUT.levelWords;
+                const earned = lw[d.level];
                 ctx.save();
-                ctx.fillStyle = lw.color;
-                ctx.globalAlpha = 0.22;
-                roundRect(ctx, lw.x0 - 6, CERT_LAYOUT.levelWords.y0 - 4,
-                    (lw.x1 - lw.x0) + 12, (CERT_LAYOUT.levelWords.y1 - CERT_LAYOUT.levelWords.y0) + 8, 8);
-                ctx.fill();
-                ctx.restore();
-                ctx.save();
-                ctx.strokeStyle = lw.color;
-                ctx.lineWidth = 3;
-                ctx.beginPath();
-                ctx.moveTo(lw.x0 - 4, CERT_LAYOUT.levelWords.y1 + 4);
-                ctx.lineTo(lw.x1 + 4, CERT_LAYOUT.levelWords.y1 + 4);
-                ctx.stroke();
+                ctx.fillStyle = CERT_PAPER;
+                ctx.fillRect(lw.Basic.x0 - 6, lw.y0 - 6, (lw.Advanced.x1 - lw.Basic.x0) + 12, (lw.y1 - lw.y0) + 12);
+                ctx.textAlign = 'right';
+                ctx.font = '700 27px Georgia, serif';
+                ctx.fillStyle = earned.color;
+                ctx.fillText(d.level, lw.Advanced.x1, lw.baseline);
                 ctx.restore();
 
                 // ── Overwrite the printed "40" placeholders with real numbers ──
@@ -6511,7 +6512,7 @@
                     : d.gender === 'male' ? { subj: 'He', verb: 'has' }
                     : { subj: 'They', verb: 'have' };
                 ctx.save();
-                ctx.fillStyle = '#ffffff';
+                ctx.fillStyle = CERT_PAPER;
                 ctx.fillRect(pn.x0 - 4, pn.y0 - 4, (pn.x1 - pn.x0) + 8, (pn.y1 - pn.y0) + 8);
                 ctx.textAlign = 'center';
                 ctx.font = '400 23px Georgia, serif';
@@ -6567,7 +6568,7 @@
         // the plain white box interior so the patch is invisible.
         function patchNumber(ctx, box, value) {
             ctx.save();
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = CERT_PAPER;
             ctx.fillRect(box.cx - 80, box.top, 160, box.bottom - box.top);
             ctx.textAlign = 'center';
             ctx.font = '700 46px Poppins, sans-serif';
