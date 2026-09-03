@@ -2402,7 +2402,7 @@
 
                 <!-- Eligible: preview + download -->
                 <div id="cert-ready" style="display:none; text-align:center;">
-                    <canvas id="certificateCanvas" width="1400" height="990"
+                    <canvas id="certificateCanvas" width="1402" height="1122"
                         style="width:100%; height:auto; border-radius:10px; box-shadow:0 4px 16px rgba(0,0,0,0.15); margin-bottom:16px;"></canvas>
                     <button class="edit-btn" onclick="downloadCertificate()">
                         <i class="fas fa-download"></i> Download Certificate (PNG)
@@ -6381,16 +6381,8 @@
                 localStorage.setItem('yogaCertificates', JSON.stringify(allCerts));
             }
 
-            // Gender (for He/She wording) comes from the registration record in Supabase
-            let gender = 'other';
-            try {
-                const { data } = await certSb.from('users').select('gender').eq('email', currentUser.email).maybeSingle();
-                if (data && data.gender) gender = data.gender;
-            } catch (e) { /* fall back to neutral wording below */ }
-
             renderCertificate({
                 fullName: currentUser.fullName || 'Member',
-                gender,
                 level,
                 activity,
                 totalHours: totalHours.toFixed(1),
@@ -6404,300 +6396,117 @@
             document.getElementById('certificateModal').classList.remove('show');
         }
 
+        // Cache the template image so repeat opens don't re-fetch it
+        let certTemplateImg = null;
+        function loadCertTemplate() {
+            if (certTemplateImg) return Promise.resolve(certTemplateImg);
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => { certTemplateImg = img; resolve(img); };
+                img.onerror = reject;
+                img.src = 'images/certificate_template.jpeg';
+            });
+        }
+
+        // Pixel positions below were measured directly against
+        // images/certificate_template.jpeg (1402×1122) with a grid overlay.
+        const CERT_LAYOUT = {
+            name: { cx: 700, y: 522 },
+            badges: {
+                Basic: { cx: 147, cy: 478, r: 52 },
+                Medium: { cx: 147, cy: 633, r: 52 },
+                Advanced: { cx: 147, cy: 788, r: 52 }
+            },
+            hours: { cx: 1252, top: 458, bottom: 530, baseline: 522 },
+            days: { cx: 1252, top: 693, bottom: 765, baseline: 759 },
+            dateOfIssue: { cx: 1130, y: 1008 },
+            qr: { x: 828, y: 928, size: 85 }
+        };
+
         function renderCertificate(d) {
             const canvas = document.getElementById('certificateCanvas');
             const ctx = canvas.getContext('2d');
             const W = canvas.width, H = canvas.height;
-            const cx = W / 2;
 
-            // ── Paper background ──
-            ctx.fillStyle = '#fdfaf3';
-            ctx.fillRect(0, 0, W, H);
+            loadCertTemplate().then(img => {
+                ctx.clearRect(0, 0, W, H);
+                ctx.drawImage(img, 0, 0, W, H);
 
-            // ── Watercolor corner splashes (approximating the template artwork) ──
-            drawCornerBlob(ctx, 0, 0, 380, 300, 260, ['#0f3460', '#166088', '#4fc3f7']);
-            drawCornerBlob(ctx, W, 0, 340, 300, 260, ['#d6249f', '#a239ca', '#4fc3f7']);
-            drawCornerBlob(ctx, 0, H, 340, 300, 260, ['#2e9e5b', '#a3d939', '#f7d716']);
-            drawCornerBlob(ctx, W, H, 380, 300, 260, ['#7b2ff7', '#d6249f', '#f77bd6']);
+                // ── Name, written on the template's blank line ──
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#0d1b2a';
+                ctx.font = '700 34px Georgia, serif';
+                ctx.fillText(d.fullName, CERT_LAYOUT.name.cx, CERT_LAYOUT.name.y);
 
-            // ── Gold ornate double border ──
-            ctx.strokeStyle = '#c9a227';
-            ctx.lineWidth = 8;
-            ctx.strokeRect(28, 28, W - 56, H - 56);
-            ctx.lineWidth = 2;
-            ctx.strokeRect(42, 42, W - 84, H - 84);
+                // ── Dim the two levels not earned, ring-highlight the earned one ──
+                ['Basic', 'Medium', 'Advanced'].forEach(lvl => {
+                    const b = CERT_LAYOUT.badges[lvl];
+                    if (lvl === d.level) {
+                        ctx.save();
+                        ctx.strokeStyle = '#f7c948';
+                        ctx.lineWidth = 5;
+                        ctx.shadowColor = 'rgba(247,201,72,0.9)';
+                        ctx.shadowBlur = 14;
+                        ctx.beginPath();
+                        ctx.arc(b.cx, b.cy, b.r, 0, Math.PI * 2);
+                        ctx.stroke();
+                        ctx.restore();
+                    } else {
+                        ctx.save();
+                        ctx.globalAlpha = 0.62;
+                        ctx.fillStyle = '#ffffff';
+                        ctx.beginPath();
+                        ctx.arc(b.cx, b.cy, b.r + 4, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.restore();
+                    }
+                });
 
+                // ── Overwrite the printed "40" placeholders with real numbers ──
+                patchNumber(ctx, CERT_LAYOUT.hours, d.totalHours);
+                patchNumber(ctx, CERT_LAYOUT.days, String(d.totalDays));
+
+                // ── Date of issue, on the template's blank line ──
+                ctx.textAlign = 'center';
+                ctx.font = '600 20px Georgia, serif';
+                ctx.fillStyle = '#0d1b2a';
+                ctx.fillText(d.issuedDate, CERT_LAYOUT.dateOfIssue.cx, CERT_LAYOUT.dateOfIssue.y);
+
+                // ── Certificate ID, small, in blank space near the QR ──
+                ctx.font = '400 13px monospace';
+                ctx.fillStyle = '#777';
+                ctx.fillText('Certificate ID: ' + d.certId, CERT_LAYOUT.qr.x + CERT_LAYOUT.qr.size / 2, CERT_LAYOUT.qr.y + CERT_LAYOUT.qr.size + 22);
+
+                document.getElementById('cert-id-label').textContent = 'Certificate ID: ' + d.certId;
+
+                // ── QR code for authenticity, in blank space between the footer note and the date ──
+                const qrPayload = `SAMIK-CERT|${d.certId}|${d.fullName}|${d.level}|${d.issuedDate}`;
+                const qrHolder = document.getElementById('cert-qr-holder');
+                qrHolder.innerHTML = '';
+                new QRCode(qrHolder, { text: qrPayload, width: CERT_LAYOUT.qr.size, height: CERT_LAYOUT.qr.size, correctLevel: QRCode.CorrectLevel.M });
+
+                setTimeout(() => {
+                    const qrEl = qrHolder.querySelector('img') || qrHolder.querySelector('canvas');
+                    if (qrEl) {
+                        const draw = () => ctx.drawImage(qrEl, CERT_LAYOUT.qr.x, CERT_LAYOUT.qr.y, CERT_LAYOUT.qr.size, CERT_LAYOUT.qr.size);
+                        if (qrEl.tagName === 'CANVAS') draw();
+                        else if (qrEl.complete) draw();
+                        else qrEl.onload = draw;
+                    }
+                }, 50);
+            });
+        }
+
+        // Paints over the template's printed "40" with a real value, matching
+        // the plain white box interior so the patch is invisible.
+        function patchNumber(ctx, box, value) {
+            ctx.save();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(box.cx - 80, box.top, 160, box.bottom - box.top);
             ctx.textAlign = 'center';
-
-            // ── Top-left brand lockup ──
-            ctx.textAlign = 'left';
-            ctx.font = '600 15px Poppins, sans-serif';
-            ctx.fillStyle = '#0d1b2a';
-            ctx.fillText('A Product of', 70, 130);
-            ctx.font = '700 17px Poppins, sans-serif';
-            ctx.fillStyle = '#c9a227';
-            ctx.fillText('Trigun Robotics Systems', 70, 152);
-            ctx.font = '600 15px Poppins, sans-serif';
-            ctx.fillStyle = '#eef3fa';
-            ctx.fillText('Private Limited', 70, 172);
-
-            // ── Center lotus / meditation logo ──
-            drawLotusIcon(ctx, cx, 115, 46, '#b8860b');
-
-            // ── Titles ──
-            ctx.textAlign = 'center';
-            ctx.font = '800 66px Georgia, serif';
-            ctx.fillStyle = '#b8860b';
-            ctx.fillText('SamiK', cx, 235);
-
-            ctx.font = '700 54px Georgia, serif';
-            ctx.fillStyle = '#0d1b2a';
-            ctx.fillText('CERTIFICATE', cx, 305);
-
-            ctx.font = '600 26px Georgia, serif';
+            ctx.font = '700 46px Poppins, sans-serif';
             ctx.fillStyle = '#166088';
-            ctx.fillText('◆   O F   C O M P L E T I O N   ◆', cx, 345);
-
-            ctx.font = '500 22px Poppins, sans-serif';
-            ctx.fillStyle = '#333';
-            ctx.fillText('This is to certify that', cx, 395);
-
-            // ── Name line ──
-            ctx.font = '700 42px Georgia, serif';
-            ctx.fillStyle = '#0d1b2a';
-            ctx.fillText(d.fullName, cx, 452);
-            ctx.strokeStyle = '#c9a227';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(cx - 330, 472);
-            ctx.lineTo(cx + 330, 472);
-            ctx.stroke();
-
-            const pronoun = d.gender === 'female' ? 'She' : d.gender === 'male' ? 'He' : 'They';
-            const levelColors = { Basic: '#2e7d32', Medium: '#1565c0', Advanced: '#6a1b9a' };
-
-            // ── Rich-text paragraph with highlighted key words ──
-            richTextLine(ctx, cx, 512, [
-                { t: 'has successfully completed the ', c: '#333' },
-                { t: d.activity, c: '#166088', b: true },
-                { t: ' performed with ', c: '#333' },
-                { t: d.level, c: levelColors[d.level], b: true },
-                { t: ' course building the ', c: '#333' },
-                { t: 'SamiK', c: '#b8860b', b: true }
-            ], '400 21px Poppins, sans-serif', '700 21px Poppins, sans-serif');
-
-            richTextLine(ctx, cx, 544, [
-                { t: 'online ', c: '#333' },
-                { t: 'AI based Trainer', c: '#166088', b: true },
-                { t: ` with ${d.totalHours} Hours / ${d.totalDays} Sessions.`, c: '#333' }
-            ], '400 21px Poppins, sans-serif', '700 21px Poppins, sans-serif');
-
-            ctx.font = '400 20px Poppins, sans-serif';
-            ctx.fillStyle = '#333';
-            wrapCenteredText(ctx,
-                `${pronoun} has been certified that ${pronoun.toLowerCase()} has actively participated and ` +
-                `completed the course with dedication and discipline.`,
-                cx, 600, 900, 28);
-
-            // ── Footer note box ──
-            const boxW = 760, boxH = 90, boxX = cx - boxW / 2, boxY = 660;
-            ctx.strokeStyle = '#a3a3c2';
-            ctx.lineWidth = 1.5;
-            roundRect(ctx, boxX, boxY, boxW, boxH, 14);
-            ctx.stroke();
-            drawLotusIcon(ctx, boxX + 60, boxY + boxH / 2, 20, '#2e9e5b');
-            ctx.textAlign = 'left';
-            ctx.font = '500 19px Poppins, sans-serif';
-            ctx.fillStyle = '#333';
-            ctx.fillText('This certification is issued based', boxX + 110, boxY + 38);
-            ctx.fillText('on activity with SamiK application.', boxX + 110, boxY + 64);
-            ctx.textAlign = 'center';
-
-            // ── Level badges, stacked left (earned level highlighted) ──
-            drawLevelBadge(ctx, 150, 450, '#2e7d32', 'BASIC', d.level === 'Basic');
-            drawLevelBadge(ctx, 150, 560, '#1565c0', 'MEDIUM', d.level === 'Medium');
-            drawLevelBadge(ctx, 150, 670, '#6a1b9a', 'ADVANCED', d.level === 'Advanced');
-
-            // ── Stat boxes, stacked right ──
-            drawStatBox(ctx, W - 260, 500, 150, 130, 'clock', d.totalHours, 'HOURS');
-            drawStatBox(ctx, W - 260, 660, 150, 130, 'calendar', String(d.totalDays), 'SESSIONS');
-
-            // ── Small rainbow lotus flourish, bottom center ──
-            drawLotusIcon(ctx, cx, H - 175, 22, '#d6249f', true);
-
-            // ── Date of issue + certificate ID, bottom-right (clear of the QR) ──
-            ctx.textAlign = 'left';
-            ctx.font = '500 17px Poppins, sans-serif';
-            ctx.fillStyle = '#333';
-            ctx.fillText('Date of Issue:', W - 400, H - 95);
-            ctx.font = '700 17px Poppins, sans-serif';
-            ctx.fillText(d.issuedDate, W - 400, H - 68);
-            ctx.strokeStyle = '#999';
-            ctx.beginPath();
-            ctx.moveTo(W - 400, H - 80);
-            ctx.lineTo(W - 230, H - 80);
-            ctx.stroke();
-
-            ctx.font = '400 12px monospace';
-            ctx.fillStyle = '#666';
-            ctx.fillText('Certificate ID: ' + d.certId, W - 400, H - 45);
-
-            document.getElementById('cert-id-label').textContent = 'Certificate ID: ' + d.certId;
-
-            // ── QR code for authenticity, bottom-left (clear of every other element) ──
-            const qrPayload = `SAMIK-CERT|${d.certId}|${d.fullName}|${d.level}|${d.issuedDate}`;
-            const qrHolder = document.getElementById('cert-qr-holder');
-            qrHolder.innerHTML = '';
-            new QRCode(qrHolder, { text: qrPayload, width: 130, height: 130, correctLevel: QRCode.CorrectLevel.M });
-
-            setTimeout(() => {
-                const qrEl = qrHolder.querySelector('img') || qrHolder.querySelector('canvas');
-                if (qrEl) {
-                    const draw = () => {
-                        ctx.fillStyle = '#fff';
-                        ctx.fillRect(85, H - 155, 134, 134);
-                        ctx.drawImage(qrEl, 89, H - 151, 126, 126);
-                    };
-                    if (qrEl.tagName === 'CANVAS') draw();
-                    else if (qrEl.complete) draw();
-                    else qrEl.onload = draw;
-                }
-            }, 50);
-        }
-
-        function wrapCenteredText(ctx, text, cx, y, maxWidth, lineHeight) {
-            const words = text.split(' ');
-            let line = '', lines = [];
-            words.forEach(word => {
-                const test = line ? line + ' ' + word : word;
-                if (ctx.measureText(test).width > maxWidth && line) {
-                    lines.push(line);
-                    line = word;
-                } else {
-                    line = test;
-                }
-            });
-            if (line) lines.push(line);
-            const startY = y - ((lines.length - 1) * lineHeight) / 2;
-            lines.forEach((l, i) => ctx.fillText(l, cx, startY + i * lineHeight));
-        }
-
-        // Draws one centered line built from colored/weighted word tokens,
-        // e.g. [{t:'the ',c:'#333'},{t:'Advanced',c:'#1565c0',b:true}]
-        function richTextLine(ctx, cx, y, tokens, normalFont, boldFont) {
-            ctx.textAlign = 'left';
-            let total = 0;
-            tokens.forEach(tok => {
-                ctx.font = tok.b ? boldFont : normalFont;
-                total += ctx.measureText(tok.t).width;
-            });
-            let x = cx - total / 2;
-            tokens.forEach(tok => {
-                ctx.font = tok.b ? boldFont : normalFont;
-                ctx.fillStyle = tok.c;
-                ctx.fillText(tok.t, x, y);
-                x += ctx.measureText(tok.t).width;
-            });
-            ctx.textAlign = 'center';
-        }
-
-        function roundRect(ctx, x, y, w, h, r) {
-            ctx.beginPath();
-            ctx.moveTo(x + r, y);
-            ctx.arcTo(x + w, y, x + w, y + h, r);
-            ctx.arcTo(x + w, y + h, x, y + h, r);
-            ctx.arcTo(x, y + h, x, y, r);
-            ctx.arcTo(x, y, x + w, y, r);
-            ctx.closePath();
-        }
-
-        function drawCornerBlob(ctx, x, y, radius, clipW, clipH, colors) {
-            // Clip to a box hugging just that corner so the color never
-            // reaches the certificate's readable center area.
-            const clipX = x === 0 ? 0 : x - clipW;
-            const clipY = y === 0 ? 0 : y - clipH;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(clipX, clipY, clipW, clipH);
-            ctx.clip();
-            const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-            grad.addColorStop(0, colors[0]);
-            grad.addColorStop(0.45, colors[1]);
-            grad.addColorStop(1, 'rgba(255,255,255,0)');
-            ctx.globalAlpha = 0.8;
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(x, y, radius, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-        }
-
-        // Simplified procedural lotus (a ring of petals around a center dot),
-        // standing in for the template's lotus/meditation artwork.
-        function drawLotusIcon(ctx, cx, cy, size, color, rainbow) {
-            const petals = 8;
-            const palette = ['#e91e63', '#ff9800', '#ffc107', '#4caf50', '#00bcd4', '#3f51b5', '#9c27b0', '#f06292'];
-            for (let i = 0; i < petals; i++) {
-                const angle = (Math.PI * 2 * i) / petals - Math.PI / 2;
-                const px = cx + Math.cos(angle) * size * 0.55;
-                const py = cy + Math.sin(angle) * size * 0.55;
-                ctx.save();
-                ctx.translate(px, py);
-                ctx.rotate(angle);
-                ctx.fillStyle = rainbow ? palette[i % palette.length] : color;
-                ctx.beginPath();
-                ctx.ellipse(0, 0, size * 0.45, size * 0.22, 0, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-            }
-            ctx.fillStyle = rainbow ? '#b8860b' : color;
-            ctx.beginPath();
-            ctx.arc(cx, cy, size * 0.22, 0, Math.PI * 2);
-            ctx.fill();
-        }
-
-        function drawLevelBadge(ctx, cx, cy, color, label, active) {
-            ctx.save();
-            if (!active) ctx.globalAlpha = 0.35;
-            const r = active ? 46 : 38;
-            ctx.fillStyle = '#fff';
-            ctx.strokeStyle = color;
-            ctx.lineWidth = active ? 4 : 2.5;
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            drawLotusIcon(ctx, cx, cy, r * 0.85, color);
-            // label pill
-            ctx.textAlign = 'center';
-            ctx.font = (active ? '700 13px' : '600 12px') + ' Poppins, sans-serif';
-            const padX = 12, textW = ctx.measureText(label).width;
-            const pillY = cy + r + 12;
-            ctx.fillStyle = color;
-            roundRect(ctx, cx - textW / 2 - padX, pillY, textW + padX * 2, 24, 12);
-            ctx.fill();
-            ctx.fillStyle = '#fff';
-            ctx.fillText(label, cx, pillY + 17);
-            ctx.restore();
-        }
-
-        function drawStatBox(ctx, x, y, w, h, icon, value, label) {
-            ctx.save();
-            ctx.fillStyle = '#fff';
-            ctx.strokeStyle = '#166088';
-            ctx.lineWidth = 2;
-            roundRect(ctx, x, y, w, h, 14);
-            ctx.fill();
-            ctx.stroke();
-            ctx.textAlign = 'center';
-            ctx.font = '400 28px sans-serif';
-            ctx.fillStyle = '#166088';
-            ctx.fillText(icon, x + w / 2, y + 40);
-            ctx.font = '700 30px Poppins, sans-serif';
-            ctx.fillText(value, x + w / 2, y + h / 2 + 26);
-            ctx.font = '600 13px Poppins, sans-serif';
-            ctx.fillStyle = '#666';
-            ctx.fillText(label, x + w / 2, y + h - 14);
+            ctx.fillText(value, box.cx, box.baseline);
             ctx.restore();
         }
 
@@ -6968,13 +6777,6 @@ document.addEventListener("DOMContentLoaded", function () {
     };
 
 });
-</script>
-
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-const certSupabaseUrl = 'https://bnmzvsahodcorqmluwwc.supabase.co';
-const certSupabaseKey = 'sb_publishable_VVGySxMsRyweQ0uvNRkllg_5EKE4Q7v';
-const certSb = window.supabase.createClient(certSupabaseUrl, certSupabaseKey);
 </script>
 
 </body>
