@@ -2034,6 +2034,16 @@
         .feedback { border: 1px solid rgba(45,107,196,0.12) !important; }
         .progress-container { border: 1px solid rgba(45,107,196,0.1) !important; }
     
+    
+        /* Camera screen and feedback block: same height on desktop */
+        @media (min-width: 992px) {
+            .detection-container { align-items: stretch; }
+            .pose-info { position: relative; }
+            .reference-feedback-container { position: absolute; inset: 0; height: auto; margin: 0; }
+            .reference-container, .feedback-container { min-height: 0; overflow-y: auto; }
+            .feedback-container > * { flex-shrink: 0; }
+            .reference-image { flex: 0 1 310px; min-height: 140px; }
+        }
     </style>
     <style>
         /* LOGIN WALL - blocks the whole page if not logged in */
@@ -2508,11 +2518,11 @@
                 </div>
 
                 <div class="pose-info">
-                    <div class="pose-name" id="pose-name">Pranamasana: Stand straight, feet together, palms together at
-                        chest</div>
 
                     <div class="reference-feedback-container">
                         <div class="reference-container">
+                        <div class="pose-name" id="pose-name">Pranamasana: Stand straight, feet together, palms together at
+                        chest</div>
                             <img id="reference-image" class="reference-image"
                                 src=""https://copper-sidoney-96.tiiny.site"
                                 alt="Pose reference">
@@ -5316,7 +5326,7 @@
                 if (currentPoseIndex === 0) {
                     landmarksDetected = true;
                     requiredLandmarks.forEach(index => {
-                        if (!results.poseLandmarks[index] || results.poseLandmarks[index].visibility < 0.5) {
+                        if (!results.poseLandmarks[index] || results.poseLandmarks[index].visibility < 0.3) {
                             landmarksDetected = false;
                         }
                     });
@@ -5331,6 +5341,8 @@
                             lastMoveBackwardTime = Date.now();
                         }
 
+                        drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+                        drawLandmarks(canvasCtx, results.poseLandmarks, { color: '#FF0000', lineWidth: 1 });
                         updateSimilarity(0);
                         canvasCtx.restore();
                         return;
@@ -5382,7 +5394,11 @@
                     });
 
                     // Calculate accuracy
-                    const accuracy = Math.round((correctAngles / currentAngles.length) * 100);
+                    let accuracy = Math.round((correctAngles / currentAngles.length) * 100);
+                    // One badly wrong joint means the pose cannot pass
+                    const badlyWrong = currentAngles.some((angle, index) => Math.abs(angle - targetAngles[index]) > 45);
+                    if (badlyWrong) accuracy = Math.min(accuracy, getCurrentThreshold() - 1);
+
                     updateSimilarity(accuracy, currentAngles, targetAngles);
                 } else {
                     // Not all points detected for non-first poses
@@ -5459,6 +5475,16 @@
                 }
             }
 
+            // Cancel the hold timer if the pose is lost for 1.5 seconds
+            if (timerActive && !isBreakActive && similarityScore < currentThreshold) {
+                const now = Date.now();
+                if (now - lastLowTime > 500) lowSince = now; // new low streak
+                lastLowTime = now;
+                if (now - lowSince > 1500) cancelHoldTimer();
+            } else {
+                lastLowTime = 0;
+            }
+
             // Start timer if accuracy is sufficient
             if (similarityScore >= currentThreshold && !timerActive) {
                 timerActive = true;
@@ -5474,6 +5500,21 @@
                 // Start countdown timer
                 startCountdownTimer();
             }
+        }
+
+        let lowSince = 0;
+        let lastLowTime = 0;
+
+        function cancelHoldTimer() {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            timerActive = false;
+            timerValue.textContent = timerDuration;
+            timerValue.classList.remove('pulse');
+            timerLabel.textContent = `Hold pose for: ${timerDuration}s`;
+            circularProgress.style.background = 'conic-gradient(var(--accent) 0deg, #e0e0e0 0deg)';
+            feedbackElement.textContent = "Pose lost. Get back into position";
+            feedbackElement.className = "feedback warning";
         }
 
         function startCountdownTimer() {
