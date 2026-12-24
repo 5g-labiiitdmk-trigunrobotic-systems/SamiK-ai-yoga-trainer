@@ -5574,7 +5574,19 @@
             }, 1000);
         }
 
+        // Meditation music: pose time lo play, break time lo pause
+        function setMeditationMusic(play) {
+            const music = document.getElementById('meditationMusic');
+            if (!music || activePoseList !== window.YOGA_CATEGORIES['meditation']) return;
+            if (play) {
+                music.play().catch(error => console.log("Autoplay blocked:", error));
+            } else {
+                music.pause();
+            }
+        }
+
         function startBreak() {
+            setMeditationMusic(false);
             // Find position in activePoseList
             const positionInList = activePoseList.indexOf(currentPoseIndex);
 
@@ -5625,6 +5637,7 @@
         function endBreak() {
             isBreakActive = false;
             breakOverlay.classList.remove('active');
+            setMeditationMusic(true);
 
             // Track completion stats
             totalAccuracy += similarityScore;
@@ -5789,6 +5802,7 @@
         function resetSequence() {
             currentPoseIndex = activePoseList[0];
             updatePoseUI();
+            setMeditationMusic(true);
             feedbackElement.textContent = "Sequence reset to starting position";
             feedbackElement.className = "feedback success";
 
@@ -5917,6 +5931,7 @@
             if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
             if (breakInterval) { clearInterval(breakInterval); breakInterval = null; }
             updatePoseUI();
+            setMeditationMusic(true);
 
             // Only start camera if not already running
             if (!cameraInitialized) {
